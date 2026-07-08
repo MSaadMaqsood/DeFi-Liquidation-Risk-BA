@@ -35,7 +35,7 @@ clean/ *.csv + token_meta.json
       │  wallet_scope.py   (all liquidated + sampled active-safe wallets)
       ▼
 clean_ready/wallet_set.csv
-      │  build_timelines.py  (merge events → per-wallet ordered timeline + approx timestamp)
+      │  build_timelines.py  (merge events → per-wallet timeline + approx timestamp)
       ▼
 clean_ready/wallet_timelines.parquet
       │  build_features.py   (behavioral features, PRE-liquidation cutoff = no leakage)
@@ -51,9 +51,8 @@ clean_ready/{train,val,test}/dataset.csv
       ▼
 clean_ready/model.joblib + metrics + wallet_risk_scores.csv
       │  twin_demo.py   (same-archetype, opposite-prediction demonstration)
-      ▼
-clean_ready/twin_pairs.csv + twin_demo.png
-      │  app.py  (Streamlit test GUI)
+      │  predict_wallets.py (score brand-new wallets live from the chain)
+      │  app.py  (Streamlit dashboard)
       ▼
 interactive dashboard
 ```
@@ -62,12 +61,59 @@ interactive dashboard
 
 ## Setup
 
-```bash
-# Python 3.10+ recommended. In a virtualenv:
-pip install web3 pandas numpy scikit-learn matplotlib joblib pyarrow streamlit requests
+### 1. Install dependencies
 
-# Alchemy endpoint (PAID / PAYG needed for full history — free tier caps getLogs at 10 blocks)
-export ALCHEMY_URL="https://eth-mainnet.g.alchemy.com/v2/<YOUR_KEY>"
+```bash
+python -m venv myproject
+source myproject/bin/activate        # Windows: myproject\Scripts\activate
+pip install -r requirements.txt
+```
+
+### 2. Configure your Alchemy endpoint (.env)
+
+Create a file named `.env` in the project root:
+
+```dotenv
+ALCHEMY_URL=https://eth-mainnet.g.alchemy.com/v2/YOUR_KEY_HERE
+```
+
+The scripts load this automatically (via `python-dotenv` in `aave_config.py`).
+Surrounding quotes/spaces are handled, but the clean form above is preferred.
+
+> **Note:** The full historical event pull needs Alchemy **Pay-As-You-Go** — the free
+> tier caps `eth_getLogs` at a 10-block range. Compute-unit usage for the whole pull is
+> small (~0.2M of the 30M monthly allowance); the cost is essentially the PAYG base.
+
+### 3. Keep secrets out of git
+
+Make sure `.env` is git-ignored (add a `.gitignore` with at least):
+
+```gitignore
+.env
+myproject/
+__pycache__/
+raw/
+clean/
+clean_ready/
+*.joblib
+```
+
+---
+
+## requirements.txt
+
+```
+web3
+python-dotenv
+pandas
+numpy
+scikit-learn
+matplotlib
+joblib
+pyarrow
+streamlit
+plotly
+requests
 ```
 
 ---
@@ -76,7 +122,7 @@ export ALCHEMY_URL="https://eth-mainnet.g.alchemy.com/v2/<YOUR_KEY>"
 
 | Script | Task | Purpose |
 |---|---|---|
-| `aave_config.py`      | 1 | RPC connection + Aave v3 addresses + event ABIs |
+| `aave_config.py`      | 1 | RPC connection (loads `.env`) + Aave v3 addresses + event ABIs |
 | `pull_events.py`      | 2 | Chunked historical event pull → raw CSVs |
 | `normalize.py`        | 3 | Decimals scaling, token symbols, address cleaning |
 | `wallet_scope.py`     | 4 | Build positive (liquidated) + sampled negative wallet set |
@@ -86,141 +132,95 @@ export ALCHEMY_URL="https://eth-mainnet.g.alchemy.com/v2/<YOUR_KEY>"
 | `split_data.py`       | – | Merge features+archetypes, drop leaky cols, split |
 | `train_classifier.py` | 8 | Random Forest classifier + metrics + charts |
 | `twin_demo.py`        | 9 | Twin-wallet demonstration |
-| `app.py`              | 10 | Streamlit test GUI |
-| `diagnose_leakage.py` | –  | Per-feature single-AUC leakage check (diagnostic) |
-| `probe_getlogs.py`    | –  | Diagnose RPC getLogs request issues (diagnostic) |
+| `app.py`              | 10 | Streamlit dashboard |
+| `predict_wallets.py`  | +  | Score brand-new wallets live (fetch → features → predict) |
+| `diagnose_leakage.py` | dx | Per-feature single-AUC leakage check |
+| `probe_getlogs.py`    | dx | Diagnose RPC getLogs request issues |
+| `probe_range.py`      | dx | Find the safe getLogs block-range size for your endpoint |
 
 ---
 
 ## Step-by-step (full run)
 
-### 0. Connection check
 ```bash
-python aave_config.py
-# prints chain id (should be 1), latest block, Pool address
-```
+# 0. connection check
+python aave_config.py                 # prints chain id (1), latest block
 
-### 1–2. Pull events (Task 2)
-
-Free-tier scoped test (10-block cap) — validates the pipeline:
-```bash
-python pull_events.py --last 500 --chunk 10 --out raw_test
-```
-
-PAYG full history pull:
-```bash
+# 1–2. pull events (PAYG)
 python pull_events.py --start 16291127 --end latest --chunk 5000 --out raw
-# faster, larger chunks (auto-halves if a range is rejected):
-python pull_events.py --start 16291127 --end latest --chunk 10000 --out raw
-# add pacing if rate-limited:
-python pull_events.py --start 16291127 --end latest --chunk 5000 --out raw --sleep 0.1
-```
-→ `raw/raw_supply.csv`, `raw_borrow.csv`, `raw_repay.csv`, `raw_withdraw.csv`, `raw_liquidationcall.csv`
 
-### 3. Normalize (Task 3)
-```bash
+# 3. normalize
 python normalize.py --in raw --out clean
-```
-→ `clean/{supply,withdraw,borrow,repay,liquidations}.csv` + `clean/token_meta.json`
 
-### 4. Wallet scoping (Task 4)
-```bash
+# 4. wallet scoping
 python wallet_scope.py --in clean --out clean_ready --neg-ratio 5 --min-events 2
-```
-→ `clean_ready/wallet_set.csv`  (label 1 = liquidated, 0 = safe)
 
-### 5. Timelines (Task 5)
-```bash
+# 5. timelines
 python build_timelines.py --in clean --scope clean_ready/wallet_set.csv --out clean_ready
-```
-→ `clean_ready/wallet_timelines.parquet`
 
-### 6. Behavioral features (Task 6)
-```bash
+# 6. behavioral features
 python build_features.py --in clean_ready/wallet_timelines.parquet --out clean_ready/wallet_features.csv
-```
-→ `clean_ready/wallet_features.csv`
 
-Optional — inspect class separation before modeling:
-```bash
+# (optional) leakage check
 python diagnose_leakage.py --in clean_ready/wallet_features.csv
-# flags any feature that alone predicts the label too well (leakage)
-```
 
-### 7. Archetype clustering (Task 7)
-```bash
+# 7. archetypes
 python build_archetypes.py --in clean_ready/wallet_features.csv --out clean_ready --kmin 3 --kmax 8
-```
-→ `clean_ready/wallet_archetypes.csv`, `archetype_profiles.csv`, `archetype_liq_rates.csv`,
-   `archetype_silhouette.png`, `archetype_liq_rates.png`
 
-### 8a. Split (merge features + archetypes, drop leaky columns)
-```bash
-python split_data.py --features clean_ready/wallet_features.csv \
-    --archetypes clean_ready/wallet_archetypes.csv --out clean_ready
-```
-→ `clean_ready/{train,val,test}/dataset.csv` + `model_columns.txt`
-
-### 8b. Train classifier (Task 8)
-```bash
+# 8a. split   8b. train
+python split_data.py --features clean_ready/wallet_features.csv --archetypes clean_ready/wallet_archetypes.csv --out clean_ready
 python train_classifier.py --data clean_ready --n-estimators 300
-```
-→ `clean_ready/metrics.txt`, `confusion_matrix.png`, `roc_curve.png`,
-   `precision_recall_curve.png`, `feature_importance.png`, `model.joblib`,
-   `wallet_risk_scores.csv`
 
-### 9. Twin-wallet demo (Task 9)
-```bash
-python twin_demo.py --data clean_ready                                   # one pair per archetype
-python twin_demo.py --data clean_ready --archetype "Active Leveraged Trader"   # focus one
-```
-→ `clean_ready/twin_pairs.csv`, `twin_demo.png`
+# 9. twin demo
+python twin_demo.py --data clean_ready
 
-### 10. Test GUI (Task 10)
-```bash
-export SUBGRAPH_URL="..."   # optional, only for live subgraph lookups
+# 10. dashboard
 streamlit run app.py
 ```
 
 ---
-python predict_wallets.py --addresses new_wallets.txt --data clean_ready --out new_wallet_predictions.csv
+
+## Scoring brand-new wallets (live)
+
+`predict_wallets.py` takes wallets the model has **never seen**, fetches each one's Aave
+history live, computes the same behavioral features, and predicts everything.
+
+```bash
+# addresses file: one address per line (or a CSV with a 'user' column)
+python predict_wallets.py --addresses new_wallets.txt --data clean_ready \
+    --out new_wallet_predictions.csv
+```
+
+Output columns: `user, status, liquidation_probability, risk_badge, lending_verdict,
+archetype` + the computed features. Wallets that never used Aave v3 are reported as
+`NO_AAVE_HISTORY` (there is no behavior to score).
+
+Per-wallet fetching scans years of blocks in chunks, so allow ~20–60s per wallet. For a
+demo, pre-run it and save the CSV. If it is slow, run `probe_range.py` to size the chunk
+for your endpoint.
+
+---
 
 ## Worked examples
 
-### Example A — quick free-tier smoke test (no cost)
+**A — free-tier smoke test (no cost):**
 ```bash
-export ALCHEMY_URL="https://eth-mainnet.g.alchemy.com/v2/<KEY>"
 python pull_events.py --last 500 --chunk 10 --out raw_test
 python normalize.py --in raw_test --out clean_test
-# confirms events decode + normalize; liquidations may be 0 in a tiny window
 ```
 
-### Example B — full run, default settings
+**B — harder class balance (10 safe per liquidated):**
 ```bash
-python pull_events.py --start 16291127 --end latest --chunk 5000 --out raw
-python normalize.py --in raw --out clean
-python wallet_scope.py --in clean --out clean_ready --neg-ratio 5 --min-events 2
-python build_timelines.py --in clean --scope clean_ready/wallet_set.csv --out clean_ready
-python build_features.py --in clean_ready/wallet_timelines.parquet --out clean_ready/wallet_features.csv
-python build_archetypes.py --in clean_ready/wallet_features.csv --out clean_ready --kmin 3 --kmax 8
-python split_data.py --features clean_ready/wallet_features.csv --archetypes clean_ready/wallet_archetypes.csv --out clean_ready
-python train_classifier.py --data clean_ready --n-estimators 300
-python twin_demo.py --data clean_ready
-```
-
-### Example C — harder class balance (more realistic imbalance)
-```bash
-# 10 safe wallets per liquidated one instead of 5
 python wallet_scope.py --in clean --out clean_ready --neg-ratio 10 --min-events 2
-# ... then re-run timelines → features → archetypes → split → train
+# then re-run timelines → features → archetypes → split → train
 ```
 
-### Example D — force a specific number of archetypes
+**C — force a specific number of archetypes:**
 ```bash
 python build_archetypes.py --in clean_ready/wallet_features.csv --out clean_ready --k 4
 ```
 
-### Example E — deeper forest / limit depth
+**D — deeper / limited forest:**
 ```bash
 python train_classifier.py --data clean_ready --n-estimators 500 --max-depth 12
 ```
@@ -237,50 +237,50 @@ python train_classifier.py --data clean_ready --n-estimators 500 --max-depth 12
 | `--min-events` | wallet_scope | min activity for a wallet to count as "active" |
 | `--kmin/--kmax`| build_archetypes | silhouette search range for cluster count |
 | `--k`          | build_archetypes | force a specific number of clusters |
-| `--neg? val/test` | split_data | validation / test fractions (default 0.15 each) |
 | `--n-estimators` | train_classifier | number of trees |
 
 ---
 
-## Leakage controls (important for the writeup)
+## Leakage controls (methodology highlight)
 
 - **Pre-liquidation cutoff:** for liquidated wallets, features use only events *before*
-  the first liquidation. No outcome information leaks into the features.
+  the first liquidation — no outcome leakage.
 - **Dropped features** (verified via single-feature AUC in `diagnose_leakage.py`):
   - `recency_gap_days` — AUC 1.000, measured to the liquidation cutoff (hard leak)
   - `withdraw_count` — AUC 0.317, truncation-confounded
-  - `account_age_days` — mildly truncation-affected; dropped after ablation showed
-    AUC unchanged (0.853 → 0.852)
+  - `account_age_days` — dropped after ablation showed AUC unchanged (0.853 → 0.852)
   - `prior_liquidations` — constant 0 by cutoff construction
-- **Health factor never used** — the model predicts from behavior alone, which is the
-  entire point of the project.
+- **Health factor never used** — the model predicts from behavior alone.
 
 ---
 
-## Results (reference numbers from full run)
+## Results (full-run reference)
 
-- Events pulled: ~4.1M | scoped events: ~2.18M
+- Events: ~4.1M pulled · ~2.18M scoped
 - Wallets: 69,078 (11,513 liquidated / 57,565 safe, 5× sample)
 - Archetypes (k=3): Concentrated Volatile Borrower 25.0% · Active Leveraged Trader 21.8%
   · Passive Conservative Supplier 3.9% liquidation rate
-- Classifier (behavior only): **ROC-AUC 0.85** (val ≈ test, no overfitting),
-  recall ~0.60, precision ~0.52, AP ~0.52 (≈3× the 0.167 base rate)
+- Classifier (behavior only): **ROC-AUC 0.85** (val ≈ test), recall ~0.60,
+  precision ~0.52, AP ~0.52 (≈3× the 0.167 base rate)
 - Top behavioral drivers: borrow_to_supply_ratio, repay_discipline, borrow_count,
   supply_then_borrow_rate
 
-*(Your exact numbers will vary with the pull window and sampling seed.)*
+*(Your exact numbers vary with the pull window and sampling seed.)*
 
 ---
 
 ## Troubleshooting
 
-- **`400 Bad Request` on getLogs / "10 block range"** — you're on the free tier. Use
-  `--chunk 10` for a scoped test, or upgrade to PAYG for the full pull. Run
-  `python probe_getlogs.py` to diagnose request-format issues.
-- **Empty liquidations in a small window** — liquidations are rare; small block ranges
-  may contain none. Use the full history for the real dataset.
-- **A feature shows AUC ≈ 1.0 in `diagnose_leakage.py`** — it's leaking; add it to the
-  `EXCLUDE` set in `split_data.py` (and `DROP` in `build_archetypes.py`).
+- **`400 Bad Request` / "10 block range"** — free tier. Use `--chunk 10` for a scoped
+  test, or PAYG for the full pull. Run `python probe_getlogs.py` to diagnose.
+- **getLogs hangs on a huge range** — the block range is too large for the endpoint. The
+  scripts page in bounded chunks; run `probe_range.py` to find the safe size.
+- **`.env` not picked up** — ensure `python-dotenv` is installed (`pip install -r
+  requirements.txt`) and `.env` is in the directory you run from. `aave_config.py` loads
+  it automatically.
+- **Empty liquidations in a small window** — liquidations are rare; use full history.
+- **A feature shows AUC ≈ 1.0 in diagnostics** — it's leaking; add it to `EXCLUDE` in
+  `split_data.py` and `DROP` in `build_archetypes.py`.
 - **parquet errors** — `pip install pyarrow`, or the scripts fall back to CSV.
 
 ---
