@@ -1,0 +1,9 @@
+.env
+myproject/*
+myproject
+clean_ready/*
+clean_ready
+clean/*
+clean
+raw/*
+raw
