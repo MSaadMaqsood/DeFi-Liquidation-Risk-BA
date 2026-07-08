@@ -1,0 +1,7 @@
+user,status,liquidation_probability,risk_badge,lending_verdict,archetype,activity_count,active_days,events_per_active_day,n_distinct_assets,collateral_concentration,volatile_collateral_share,borrow_count,supply_count,repay_count,borrow_to_supply_ratio,repay_discipline,reborrow_speed_days,supply_then_borrow_rate
+0x773f0d42e418df4165a0a5bb754dc447b652538c,SCORED,0.0497,SAFE,LOW RISK - acceptable,Passive Conservative Supplier,144,83,1.7349,1,1.0,0.0,0,56,0,0.0,0.0,0.0,0.0
+0x9008d19f58aabd9ed0d60971565aa8510560ab41,SCORED,0.0833,SAFE,LOW RISK - acceptable,Passive Conservative Supplier,56112,604,92.9007,46,0.1642,0.5984,0,29519,0,0.0,0.0,0.0,0.0
+0x9fa71d488e16c93590da0466944fe39b9a652cfd,SCORED,0.8333,CRITICAL,HIGH RISK - do not lend,Concentrated Volatile Borrower,7,3,2.3333,2,1.0,1.0,3,3,1,1.0,0.3333,7.2065,1.0
+0x577916bfc93a80c0f8a3acabfd928f29446b0761,SCORED,0.2519,SAFE,LOW RISK - acceptable,Passive Conservative Supplier,1,1,1.0,1,1.0,0.0,0,1,0,0.0,0.0,0.0,0.0
+0x8688a501300c551ee74a4761c6a968f20ed78baa,SCORED,0.1333,SAFE,LOW RISK - acceptable,Concentrated Volatile Borrower,75,37,2.027,11,0.1972,1.0,22,34,12,0.6471,0.5455,31.1398,0.2059
+0x833a73c102e2b87a0e51d6fc42698f6e6c0f498d,SCORED,0.2491,SAFE,LOW RISK - acceptable,Concentrated Volatile Borrower,7,5,1.4,2,1.0,1.0,2,1,3,2.0,1.5,0.0,1.0

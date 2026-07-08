@@ -183,6 +183,7 @@ streamlit run app.py
 ```
 
 ---
+python predict_wallets.py --addresses new_wallets.txt --data clean_ready --out new_wallet_predictions.csv
 
 ## Worked examples
 
